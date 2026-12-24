@@ -23,6 +23,24 @@ by launch and traffic overhead. The reduction is done in float32 and the result
 is cast back to the input dtype, which is what keeps fp16/bf16 outputs within
 tolerance of the reference.
 
+## Results
+
+Fused kernel vs the eager PyTorch reference, measured on a Tesla T4 (fp16, 8192
+rows, mean of 100 iterations after warmup). Reproduce with
+`python bench/bench_rmsnorm.py --dtype fp16`.
+
+| n_cols | fused ms | eager ms | speedup |
+| ---: | ---: | ---: | ---: |
+| 768 | 0.1039 | 1.1041 | 10.62x |
+| 1024 | 0.1397 | 1.4464 | 10.35x |
+| 2048 | 0.2845 | 2.8550 | 10.04x |
+| 4096 | 0.5800 | 5.6817 | 9.80x |
+| 8192 | 1.1420 | 11.3009 | 9.90x |
+
+The eager reference materialises several intermediate tensors and reads each row
+more than once; fusing the reduction and the scale into one bandwidth-bound pass
+is where the ~10x comes from. Numbers are from one card; rerun on yours.
+
 ## Install
 
 ```bash
