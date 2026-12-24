@@ -60,6 +60,21 @@ library call) and a naive multi-pass softmax.
 The fused kernel beats even `torch.softmax` (1.2-1.6x) by doing the whole row in
 one pass, and is ~4-6x over a naive multi-pass softmax.
 
+### Weight-only int8 matmul
+
+`python bench/bench_dequant_matmul.py`. The kernel is correct against the
+reference and halves the weight memory: a 4096x4096 weight is 16 MiB int8 vs
+32 MiB fp16.
+
+It does **not** beat cuBLAS fp16 on a T4 yet — this straightforward tiling runs
+about 10-25x slower across batch sizes. The reasons are concrete: the int8 weights
+are upcast to fp16 before `tl.dot`, so there is no int8 tensor-core (dp4a) path to
+exploit; small M still pays for a full 64-row tile instead of a GEMV path; and the
+block sizes are fixed rather than autotuned. The correctness and the 2x memory
+saving are the parts that hold today; closing the speed gap means an int8-MMA
+accumulation path, a dedicated M=1 decode kernel, and autotuning over the tile
+shape. Those are the next commits, not a claim made here.
+
 ## Install
 
 ```bash
