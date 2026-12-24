@@ -121,6 +121,65 @@ if HAVE_TRITON:
         y_mask = (offs_ym[:, None] < M) & (offs_yn[None, :] < N)
         tl.store(y_ptrs, acc.to(y_ptr.dtype.element_ty), mask=y_mask)
 
+    @triton.autotune(
+        configs=[
+            triton.Config({"BLOCK_N": bn, "BLOCK_K": bk}, num_warps=w)
+            for bn in (64, 128, 256)
+            for bk in (64, 128, 256)
+            for w in (2, 4, 8)
+        ],
+        key=["N", "K"],
+    )
+    @triton.jit
+    def _wq_gemv_kernel(
+        x_ptr,
+        wq_ptr,
+        scale_ptr,
+        y_ptr,
+        N,
+        K,
+        stride_wk,
+        stride_wn,
+        BLOCK_N: tl.constexpr,
+        BLOCK_K: tl.constexpr,
+    ):
+        """One output row (M == 1). Each program owns BLOCK_N output columns and
+        streams the int8 weight for them once, so it is bound by the weight bytes."""
+        pid_n = tl.program_id(0)
+        offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
+        n_mask = offs_n < N
+
+        acc = tl.zeros((BLOCK_N,), dtype=tl.float32)
+        for k0 in range(0, K, BLOCK_K):
+            offs_k = k0 + tl.arange(0, BLOCK_K)
+            k_mask = offs_k < K
+            x = tl.load(x_ptr + offs_k, mask=k_mask, other=0.0).to(tl.float32)
+            w = tl.load(
+                wq_ptr + offs_k[:, None] * stride_wk + offs_n[None, :] * stride_wn,
+                mask=k_mask[:, None] & n_mask[None, :],
+                other=0,
+            ).to(tl.float32)
+            acc += tl.sum(x[:, None] * w, axis=0)
+
+        scale = tl.load(scale_ptr + offs_n, mask=n_mask, other=0.0).to(tl.float32)
+        tl.store(y_ptr + offs_n, (acc * scale).to(y_ptr.dtype.element_ty), mask=n_mask)
+
+    def dequant_gemv_triton(
+        x: torch.Tensor, w_q: torch.Tensor, scale: torch.Tensor
+    ) -> torch.Tensor:
+        """Fused weight-only int8 matmul for a single row (decode-time GEMV)."""
+        x1d = x.reshape(-1).contiguous()
+        w_q = w_q.contiguous()
+        scale = scale.contiguous()
+        k = x1d.shape[0]
+        n = w_q.shape[1]
+        y = torch.empty((n,), device=x.device, dtype=x.dtype)
+        grid = lambda meta: (triton.cdiv(n, meta["BLOCK_N"]),)  # noqa: E731
+        _wq_gemv_kernel[grid](
+            x1d, w_q, scale, y, n, k, w_q.stride(0), w_q.stride(1)
+        )
+        return y.reshape(1, n)
+
     def dequant_matmul_triton(
         x: torch.Tensor, w_q: torch.Tensor, scale: torch.Tensor
     ) -> torch.Tensor:
@@ -155,7 +214,13 @@ if HAVE_TRITON:
 
 
 def dequant_matmul(x: torch.Tensor, w_q: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
-    """Weight-only int8 matmul: fused Triton kernel on CUDA, reference elsewhere."""
+    """Weight-only int8 matmul: fused Triton kernel on CUDA, reference elsewhere.
+
+    A single-row input (decode-time) is routed to the GEMV kernel, which is bound
+    by the int8 weight bytes; everything else goes to the tiled matmul.
+    """
     if HAVE_TRITON and x.is_cuda:
+        if x.ndim == 2 and x.shape[0] == 1:
+            return dequant_gemv_triton(x, w_q, scale)
         return dequant_matmul_triton(x, w_q, scale)
     return dequant_matmul_reference(x, w_q, scale)

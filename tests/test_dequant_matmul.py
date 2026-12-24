@@ -80,6 +80,14 @@ def test_dispatch_on_cpu_uses_reference():
     )
 
 
+def test_single_row_dispatch_on_cpu_matches_reference():
+    x = torch.randn(1, 64)
+    w_q, scale = quantize_weight_int8(torch.randn(64, 48))
+    out = dequant_matmul(x, w_q, scale)
+    assert out.shape == (1, 48)
+    assert torch.allclose(out, dequant_matmul_reference(x, w_q, scale), atol=1e-6)
+
+
 # --- fused kernel, on GPU --------------------------------------------------
 
 
@@ -92,6 +100,18 @@ def test_triton_matches_reference_fp16(m: int, k: int, n: int):
     w_q, scale = quantize_weight_int8(w, scale_dtype=torch.float16)
     out = dequant_matmul(x, w_q.cuda(), scale.cuda())
     ref = dequant_matmul_reference(x, w_q.cuda(), scale.cuda())
+    assert torch.allclose(out.float(), ref.float(), atol=1e-1, rtol=1e-2)
+
+
+@have_kernel
+@pytest.mark.parametrize("k,n", [(256, 128), (4096, 4096), (4096, 11008)])
+def test_gemv_single_row_matches_reference(k: int, n: int):
+    x = torch.randn(1, k, device="cuda", dtype=torch.float16)
+    w = torch.randn(k, n, device="cuda")
+    w_q, scale = quantize_weight_int8(w, scale_dtype=torch.float16)
+    out = dequant_matmul(x, w_q.cuda(), scale.cuda())
+    ref = dequant_matmul_reference(x, w_q.cuda(), scale.cuda())
+    assert out.shape == (1, n)
     assert torch.allclose(out.float(), ref.float(), atol=1e-1, rtol=1e-2)
 
 
