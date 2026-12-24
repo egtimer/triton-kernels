@@ -26,9 +26,12 @@ tolerance of the reference.
 
 ## Results
 
-Fused kernel vs the eager PyTorch reference, measured on a Tesla T4 (fp16, 8192
-rows, mean of 100 iterations after warmup). Reproduce with
-`python bench/bench_rmsnorm.py --dtype fp16`.
+Measured on a Tesla T4 (fp16, 8192 rows, mean of 100 iterations after warmup).
+Numbers are from one card; rerun on yours.
+
+### RMSNorm
+
+`python bench/bench_rmsnorm.py --dtype fp16`, vs the eager PyTorch reference.
 
 | n_cols | fused ms | eager ms | speedup |
 | ---: | ---: | ---: | ---: |
@@ -40,7 +43,23 @@ rows, mean of 100 iterations after warmup). Reproduce with
 
 The eager reference materialises several intermediate tensors and reads each row
 more than once; fusing the reduction and the scale into one bandwidth-bound pass
-is where the ~10x comes from. Numbers are from one card; rerun on yours.
+is where the ~10x comes from.
+
+### Softmax
+
+`python bench/bench_softmax.py --dtype fp16`, vs `torch.softmax` (the optimised
+library call) and a naive multi-pass softmax.
+
+| n_cols | fused ms | torch ms | naive ms | vs torch | vs naive |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 768 | 0.1076 | 0.1427 | 0.6925 | 1.33x | 6.43x |
+| 1024 | 0.1371 | 0.1745 | 0.7342 | 1.27x | 5.36x |
+| 2048 | 0.2747 | 0.3296 | 1.2767 | 1.20x | 4.65x |
+| 4096 | 0.5779 | 0.9359 | 2.4814 | 1.62x | 4.29x |
+| 8192 | 1.1403 | 1.6913 | 5.1271 | 1.48x | 4.50x |
+
+The fused kernel beats even `torch.softmax` (1.2-1.6x) by doing the whole row in
+one pass, and is ~4-6x over a naive multi-pass softmax.
 
 ## Install
 
