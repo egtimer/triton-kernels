@@ -10,8 +10,9 @@ every claim here is something you can reproduce on your own card.
 | Kernel | What it fuses | Reference |
 | --- | --- | --- |
 | `rmsnorm` | square, row-mean, rsqrt and the weight scale into one pass over each row | `rmsnorm_reference` |
+| `softmax` | row max, subtract, exp, sum and divide into one pass over each row | `softmax_reference` |
 
-More to come (fused softmax, dequant + matmul).
+More to come (dequant + matmul).
 
 ## Why RMSNorm first
 
