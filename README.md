@@ -1,0 +1,68 @@
+# triton-kernels
+
+Fused GPU kernels for the hot paths of transformer inference, written in
+[Triton](https://github.com/triton-lang/triton). Each kernel ships with a plain
+PyTorch reference it is tested against and a benchmark against eager PyTorch, so
+every claim here is something you can reproduce on your own card.
+
+## Kernels
+
+| Kernel | What it fuses | Reference |
+| --- | --- | --- |
+| `rmsnorm` | square, row-mean, rsqrt and the weight scale into one pass over each row | `rmsnorm_reference` |
+
+More to come (fused softmax, dequant + matmul).
+
+## Why RMSNorm first
+
+RMSNorm runs once per token in every block of a modern LLM. The eager version
+materialises several intermediate tensors and reads the row more than once; the
+fused kernel reads each row into SRAM once, does the reduction and the scale
+there, and writes the result back, so it is bound by memory bandwidth rather than
+by launch and traffic overhead. The reduction is done in float32 and the result
+is cast back to the input dtype, which is what keeps fp16/bf16 outputs within
+tolerance of the reference.
+
+## Install
+
+```bash
+pip install -e .            # reference + tests (CPU is fine)
+pip install -e ".[gpu]"     # adds Triton, for the kernel and the benchmark
+```
+
+The reference path and its tests run anywhere. The kernel needs a CUDA device.
+
+## Use
+
+```python
+import torch
+from triton_kernels import rmsnorm
+
+x = torch.randn(4, 2048, device="cuda", dtype=torch.float16)
+w = torch.randn(2048, device="cuda", dtype=torch.float16)
+y = rmsnorm(x, w)          # fused kernel on CUDA, reference on CPU
+```
+
+## Tests
+
+```bash
+pytest
+```
+
+The reference tests run on CPU. The kernel tests compare the Triton output to the
+reference across shapes and dtypes and skip themselves when no CUDA device is
+present.
+
+## Benchmark
+
+```bash
+python bench/bench_rmsnorm.py --dtype fp16 --rows 8192
+```
+
+Times the fused kernel against eager PyTorch across feature widths, checks they
+agree first, and writes `bench/results_rmsnorm.json`. Run it on the card you care
+about; numbers from one GPU do not transfer to another.
+
+## License
+
+MIT.

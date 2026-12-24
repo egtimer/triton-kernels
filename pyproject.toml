@@ -1,0 +1,34 @@
+[project]
+name = "triton-kernels"
+version = "0.1.0"
+description = "Fused Triton kernels for transformer inference, each with a PyTorch reference and a benchmark."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["triton", "gpu", "kernels", "inference", "rmsnorm", "pytorch"]
+dependencies = ["torch>=2.2"]
+
+[project.optional-dependencies]
+gpu = ["triton>=3.0"]
+
+[dependency-groups]
+dev = ["pytest>=8.0", "ruff>=0.6"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/triton_kernels"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
