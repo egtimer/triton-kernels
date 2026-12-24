@@ -11,8 +11,7 @@ every claim here is something you can reproduce on your own card.
 | --- | --- | --- |
 | `rmsnorm` | square, row-mean, rsqrt and the weight scale into one pass over each row | `rmsnorm_reference` |
 | `softmax` | row max, subtract, exp, sum and divide into one pass over each row | `softmax_reference` |
-
-More to come (dequant + matmul).
+| `dequant_matmul` | weight-only int8 dequant folded into a tiled matmul (W8A16) | `dequant_matmul_reference` |
 
 ## Why RMSNorm first
 
