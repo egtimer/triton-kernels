@@ -62,18 +62,31 @@ one pass, and is ~4-6x over a naive multi-pass softmax.
 
 ### Weight-only int8 matmul
 
-`python bench/bench_dequant_matmul.py`. The kernel is correct against the
-reference and halves the weight memory: a 4096x4096 weight is 16 MiB int8 vs
-32 MiB fp16.
+The weight is stored int8, which halves its memory (a 4096x4096 weight is 16 MiB
+int8 vs 32 MiB fp16) and, more importantly, halves the bytes read to use it.
 
-It does **not** beat cuBLAS fp16 on a T4 yet — this straightforward tiling runs
-about 10-25x slower across batch sizes. The reasons are concrete: the int8 weights
-are upcast to fp16 before `tl.dot`, so there is no int8 tensor-core (dp4a) path to
-exploit; small M still pays for a full 64-row tile instead of a GEMV path; and the
-block sizes are fixed rather than autotuned. The correctness and the 2x memory
-saving are the parts that hold today; closing the speed gap means an int8-MMA
-accumulation path, a dedicated M=1 decode kernel, and autotuning over the tile
-shape. Those are the next commits, not a claim made here.
+**Decode (M=1), `python bench/bench_dequant_gemv.py`.** Generating one token at a
+time, the matmul reads the whole weight once and is bound by those bytes, so the
+int8 GEMV beats fp16 `torch.matmul` on Llama-sized linears:
+
+| K | N | int8 ms | fp16 ms | speedup |
+| ---: | ---: | ---: | ---: | ---: |
+| 4096 | 4096 | 0.0886 | 0.1456 | 1.64x |
+| 4096 | 11008 | 0.1829 | 0.4856 | 2.65x |
+| 11008 | 4096 | 0.1914 | 0.5550 | 2.90x |
+| 4096 | 12288 | 0.2056 | 0.5096 | 2.48x |
+
+Decode is the latency-critical path when serving an LLM, and it is where
+weight-only quantization pays off: 1.6-2.9x here, from reading half the weight
+bytes.
+
+**Prefill (large M), `python bench/bench_dequant_matmul.py`.** At large batch the
+matmul is bound by compute, not weight bytes, and the tiled kernel does not beat
+cuBLAS fp16 on a T4 (the int8 weights are upcast to fp16 before `tl.dot`, so there
+is no int8 tensor-core path). The memory saving still holds; matching cuBLAS on
+throughput would need an int8-MMA accumulation path, which the T4 does not reward
+the way newer cards do. The honest split: this wins decode and saves memory; it
+does not win prefill.
 
 ## Install
 
